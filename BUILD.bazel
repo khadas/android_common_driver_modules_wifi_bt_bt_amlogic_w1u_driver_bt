@@ -1,0 +1,46 @@
+load("//build/kernel/kleaf:kernel.bzl", "ddk_headers", "ddk_module")
+load("//driver_modules/wifi_bt/wifi:configs/wifi_ko_list.bzl", "driver_files")
+
+driver_files()
+
+ddk_module(
+	name = "w1u_bt",
+	srcs = [
+			"w1u_sdio_bt.c",
+			"w1u_usb_bt_new.c",
+			"amlbt.c",
+			"common.c",
+			"rc_list.c",
+			"amlbt_utils.c",
+			"w1u_sdio_bt.h",
+			"w1u_usb_bt_new.h",
+			"amlbt.h",
+			"common.h",
+			"rc_list.h",
+			"amlbt_utils.h",
+			"debug_dev.h",
+			"gather_data.h",
+		],
+	hdrs = [
+		"//common_drivers:soc_headers",
+		"//driver_modules/wifi_bt/wifi/amlogic/w1u/project_w1u:w1u_comm_headers"
+	],
+	copts = [
+		"-Wno-pointer-to-int-cast",
+		"-Wno-implicit-fallthrough",
+		"-Wno-format",
+		"-Wno-incompatible-function-pointer-types",
+		"-Wno-macro-redefined",
+		"-Wno-strict-prototypes",
+		"-Wno-unused-variable",
+		"-Wno-incompatible-pointer-types",
+	],
+	out = "w1u_bt.ko",
+	kernel_build = "//common_drivers:amlogic",
+	visibility = ["//visibility:public"],
+	deps = [
+		"//common_drivers/drivers/pm:amlogic-pm",
+		"//driver_modules/wifi_bt/wifi/amlogic/w1u/project_w1u:w1u_comm",
+	],
+)
+

@@ -17,6 +17,7 @@ typedef struct
     struct device *dev_device;
     struct early_suspend early_suspend;
     int irq;
+    int gpio_num;
     unsigned int irq_handle;
     struct work_struct wake_work;
     struct input_dev *input_dev;

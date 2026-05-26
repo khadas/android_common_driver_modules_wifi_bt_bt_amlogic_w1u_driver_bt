@@ -3,6 +3,13 @@ load("//driver_modules/wifi_bt/wifi:configs/wifi_ko_list.bzl", "driver_files")
 
 driver_files()
 
+config_setting(
+	name = "AML_BT_PRINT_DEBUG",
+	define_values = {
+		"CONFIG_AML_BT_PRINT_DEBUG": "y",
+	},
+)
+
 ddk_module(
 	name = "w1u_bt",
 	srcs = [
@@ -12,6 +19,7 @@ ddk_module(
 			"common.c",
 			"rc_list.c",
 			"amlbt_utils.c",
+			"debug_dev.c",
 			"w1u_sdio_bt.h",
 			"w1u_usb_bt_new.h",
 			"amlbt.h",
@@ -35,6 +43,10 @@ ddk_module(
 		"-Wno-unused-variable",
 		"-Wno-incompatible-pointer-types",
 	],
+	local_defines = select({
+		":AML_BT_PRINT_DEBUG": ["CONFIG_AML_BT_PRINT_DEBUG"],
+		"//conditions:default": [],
+	}),
 	out = "w1u_bt.ko",
 	kernel_build = "//common_drivers:amlogic",
 	visibility = ["//visibility:public"],

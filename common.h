@@ -329,6 +329,8 @@ typedef unsigned int (*sdio_rw_inf)(unsigned int addr);
 #define IOCTL_GET_BT_BUF            _IOR(BTUSB_IOC_MAGIC, 5, int)
 #define IOCTL_GET_BT_VERSION        _IOR(BTUSB_IOC_MAGIC, 6, int)
 #define IOCTL_SET_BT_SHUTDOWN       _IOW(BTUSB_IOC_MAGIC, 7, int)
+#define IOCTL_SET_BT_RECOVERY       _IOW(BTUSB_IOC_MAGIC, 12, int)
+#define IOCTL_SET_BT_UART_RESET     _IO(BTUSB_IOC_MAGIC, 13)
 
 #define FAMILY_TYPE_IS_W1(x)        ((AMLBT_PD_ID_FAMILY & x) == AMLBT_FAMILY_W1)
 #define FAMILY_TYPE_IS_W1U(x)       ((AMLBT_PD_ID_FAMILY & x) == AMLBT_FAMILY_W1U)
@@ -361,24 +363,46 @@ typedef unsigned int (*sdio_rw_inf)(unsigned int addr);
 #define AMLBT_TRANS_W2_USB          0x05
 #define AMLBT_TRANS_W2L_USB         0x06
 
-#define BTA(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_ALL) printk(KERN_INFO "BTA:" fmt, ## arg)
-#define BTD(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_DEBUG) printk(KERN_INFO "BTD:" fmt, ## arg)
-#define BTI(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_INFO) printk(KERN_INFO "BTI:" fmt, ## arg)
-#define BTP(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_POINT) printk(KERN_INFO "BTP:" fmt, ## arg)
-#define BTW(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_WARN) printk(KERN_ERR "BTW:" fmt, ## arg)
-#define BTE(fmt, arg...) if (g_dbg_level >= LOG_LEVEL_ERROR) printk(KERN_ERR "BTE:" fmt, ## arg)
-#define BTF(fmt, arg...) /*if (g_dbg_level >= LOG_LEVEL_FATAL)*/ printk(KERN_ERR "BTF:" fmt, ## arg)
+/* Debug print macros with log level filtering */
+#define BTF(fmt, ...) printk(KERN_ERR "BTF:" fmt, ##__VA_ARGS__)  /**< Fatal level (always printed) */
+#define BTE(fmt, ...) printk(KERN_ERR "BTE:" fmt, ##__VA_ARGS__)  /**< Error level (always printed) */
+#define BTW(fmt, ...) printk(KERN_WARNING "BTW:" fmt, ##__VA_ARGS__) /**< Warning level (always printed) */
+#define BTI(fmt, ...) printk(KERN_INFO "BTI:" fmt, ##__VA_ARGS__)  /**< Info level (always printed) */
 
+#ifdef CONFIG_AML_BT_PRINT_DEBUG
+/* Debug macros with level filtering (only enabled when CONFIG_AML_BT_PRINT_DEBUG is defined) */
+#define BTP(fmt, ...) do { \
+    if (g_dbg_level >= LOG_LEVEL_POINT) \
+        printk(KERN_INFO "BTP:" fmt, ##__VA_ARGS__); \
+} while (0) /**< Point level debug */
+
+#define BTD(fmt, ...) do { \
+    if (g_dbg_level >= LOG_LEVEL_DEBUG) \
+        printk(KERN_INFO "BTD:" fmt, ##__VA_ARGS__); \
+} while (0) /**< Debug level */
+
+#define BTA(fmt, ...) do { \
+    if (g_dbg_level >= LOG_LEVEL_ALL) \
+        printk(KERN_INFO "BTA:" fmt, ##__VA_ARGS__); \
+} while (0) /**< All level debug */
+#else
+/* When debug is disabled, define debug macros as no-ops */
+#define BTP(fmt, ...) no_printk(fmt, ##__VA_ARGS__)
+#define BTD(fmt, ...) no_printk(fmt, ##__VA_ARGS__)
+#define BTA(fmt, ...) no_printk(fmt, ##__VA_ARGS__)
+#endif
 
 //input device
 #define INPUT_NAME                "input_btdrv"
 #define INPUT_PHYS                "input_btdrv/input0"
 #define KEY_NETFLIX               133
+#define KEY_LIVE_TV               180
 
 //wake source
 #define REMOTE_WAKEUP           2 //infrared
 #define BT_WAKEUP               4 //bt powerkey
 #define REMOTE_CUS_WAKEUP       9 //bt netflixkey
+#define BT_LIVETV_WAKEUP        18 //bt livetvkey
 
 #endif
 

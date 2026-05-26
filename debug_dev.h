@@ -9,13 +9,17 @@
 #ifndef __DEBUG_DEV_H__
 #define __DEBUG_DEV_H__
 
-#define AML_BT_CHAR_DEBUG_DEVICE "aml_debug"
+#define AML_BT_CHAR_DEBUG_DEVICE "aml_bt_debug"
 #define AML_BT_CHAR_RECYDBG_NAME "aml_recy_dbg"
 
-#define cmd_len 12
-#define evt_len 16
+#define CMD_LEN 12
+#define EVT_LEN 16
 
-int amlbt_debug_dev_init(ws_inf p_ws_func, rs_inf p_rs_func, ww_inf p_ww_func, rw_inf p_rw_func, void *bt_dev);
+int amlbt_debug_dev_init(ww_inf p_ww_func, \
+                            rw_inf p_rw_func, \
+                                sdio_ww_inf p_ww_sdio_func, \
+                                    sdio_rw_inf p_rw_sdio_func, \
+                                        void *bt_dev);
 void amlbt_debug_dev_deinit(void);
 void amlbt_debug_get_event(unsigned int w, unsigned int r, unsigned char *data);
 void amlbt_debug_get_cmd(unsigned int w, unsigned int r, unsigned char *data);

@@ -153,22 +153,14 @@ static int amlbt_add_rc_list(char *mac)
     {
         if (!rc_list[i].used)
         {
-            BTP("amlbt_add_rc_list %d\n", i);
             rc_list[i].used = 1;
             memcpy(rc_list[i].mac, mac, MAC_ADDR_LEN);
-            BTP("amlbt_add_rc_list success\n");
-            BTP("%#x\n",rc_list[i].mac[0]);
-            BTP("%#x\n",rc_list[i].mac[1]);
-            BTP("%#x\n",rc_list[i].mac[2]);
-            BTP("%#x\n",rc_list[i].mac[3]);
-            BTP("%#x\n",rc_list[i].mac[4]);
-            BTP("%#x\n",rc_list[i].mac[5]);
-            BTI("mac:[%#x,%#x,%#x,%#x,%#x,%#x]\n", rc_list[i].mac[0], rc_list[i].mac[1], rc_list[i].mac[2],
+            BTD("mac:[%#x,%#x,%#x,%#x,%#x,%#x]\n", rc_list[i].mac[0], rc_list[i].mac[1], rc_list[i].mac[2],
                 rc_list[i].mac[3],rc_list[i].mac[4],rc_list[i].mac[5]);
             return 1;
         }
     }
-    BTE("%s list full!!\n", __func__);
+    BTE("rc list full!!\n");
     return 0;
 }
 
@@ -180,7 +172,6 @@ static ssize_t rc_list_write(struct device *dev, struct device_attribute *attr, 
     char mac[MAC_ADDR_LEN] = {0};
     unsigned int i = 0, j = 0;
 
-    BTP("rc_list write count:%d\n", count);
     if (count > MAX_USER_BUF_LEN)
     {
         BTE("rc_list too long!:%d, %d\n", count, MAX_USER_BUF_LEN);
@@ -191,11 +182,9 @@ static ssize_t rc_list_write(struct device *dev, struct device_attribute *attr, 
     mac_str = (char *)buf;
     while ((mac_token = strsep(&mac_str, ";")) != NULL)
     {
-        BTI("mac_token length: %d\n", strlen(mac_token));
-
         if (strlen(mac_token) == 0)
         {
-            BTE("NULL str\n");
+            BTW("NULL str\n");
             continue;
         }
 
@@ -269,12 +258,11 @@ int amlbt_write_rclist_to_firmware(void)
     unsigned int list_reg = 0;
     char mac[MAC_ADDR_LEN*MAX_MAC_LIST] = {0};
 
-    BTP("%s\n", __func__);
     if (INTF_TYPE_IS_SDIO(amlbt_if_type))
     {
         if (p_ww_sdio_inf == NULL || p_rw_sdio_inf == NULL)
         {
-            BTE("%s p_ww_sdio_inf or p_rw_sdio_inf is NULL\n", __func__);
+            BTE("p_ww_sdio_inf or p_rw_sdio_inf is NULL\n");
             return -1;
         }
     }
@@ -282,7 +270,7 @@ int amlbt_write_rclist_to_firmware(void)
     {
         if (p_ws_inf == NULL || p_ws_inf == NULL)
         {
-            BTE("%s p_ws_inf or p_ws_inf is NULL\n", __func__);
+            BTE("p_ws_inf or p_ws_inf is NULL\n");
             return -1;
         }
     }
@@ -291,17 +279,10 @@ int amlbt_write_rclist_to_firmware(void)
         if (rc_list[i].used)
         {
             memcpy(&mac[i*MAC_ADDR_LEN], rc_list[i].mac, MAC_ADDR_LEN);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN]);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN+1]);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN+2]);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN+3]);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN+4]);
-            BTP("%#x\n",mac[i*MAC_ADDR_LEN+5]);
-            BTP("mac:[%#x,%#x,%#x,%#x,%#x,%#x]\n", mac[i*MAC_ADDR_LEN], mac[i*MAC_ADDR_LEN+1], mac[i*MAC_ADDR_LEN+2],
+            BTD("mac:[%#x,%#x,%#x,%#x,%#x,%#x]\n", mac[i*MAC_ADDR_LEN], mac[i*MAC_ADDR_LEN+1], mac[i*MAC_ADDR_LEN+2],
                 mac[i*MAC_ADDR_LEN+3],mac[i*MAC_ADDR_LEN+4],mac[i*MAC_ADDR_LEN+5]);
         }
     }
-    BTP("%s 111\n", __func__);
     if (INTF_TYPE_IS_SDIO(amlbt_if_type))
     {
         while (offset < MAC_ADDR_LEN*MAX_MAC_LIST)
@@ -319,7 +300,7 @@ int amlbt_write_rclist_to_firmware(void)
             goto err_exit;
         }
     }
-    BTP("%s 222\n", __func__);
+
     memset(mac, 0, sizeof(mac));
     if (INTF_TYPE_IS_SDIO(amlbt_if_type))
     {
@@ -342,13 +323,7 @@ int amlbt_write_rclist_to_firmware(void)
             goto err_exit;
         }
     }
-    BTP("%#x\n",mac[0]);
-    BTP("%#x\n",mac[1]);
-    BTP("%#x\n",mac[2]);
-    BTP("%#x\n",mac[3]);
-    BTP("%#x\n",mac[4]);
-    BTP("%#x\n",mac[5]);
-    BTI("rclist:[%#x,%#x,%#x,%#x,%#x,%#x]\n", mac[0], mac[1], mac[2],mac[3],mac[4],mac[5]);
+    BTI("write rclist:[%#x,%#x,%#x,%#x,%#x,%#x]\n", mac[0], mac[1], mac[2],mac[3],mac[4],mac[5]);
     return ret;
 err_exit:
     return ret;
@@ -360,7 +335,7 @@ void amlbt_clear_rclist_from_firmware(void)
     unsigned int list_reg = 0;
     char mac[MAC_ADDR_LEN*MAX_MAC_LIST] = {0};
 
-    BTP("%s\n", __func__);
+    BTD("%s\n", __func__);
     if (INTF_TYPE_IS_SDIO(amlbt_if_type))
     {
         if (p_ww_sdio_inf == NULL || p_rw_sdio_inf == NULL)
@@ -390,7 +365,6 @@ void amlbt_clear_rclist_from_firmware(void)
     {
         p_ws_inf(mac, (unsigned char *)(unsigned long)FIFO_FW_RC_LIST_ADDR, MAC_ADDR_LEN*MAX_MAC_LIST, USB_EP1);
     }
-    BTP("%s 222\n", __func__);
 }
 
 static void amlbt_register_wakeupsource(void)
@@ -429,11 +403,10 @@ int amlbt_rc_list_init(struct device *dev, \
 {
     int res = 0;
 
-    //BTI("%s, version:%s \n", __func__, AML_GD_VERSION);
     res = device_create_file(dev, &dev_attr_rc_list);
     if (res)
     {
-        BTE("%s:Failed to create device attribute\n", __func__);
+        BTE("Failed to create device attribute\n");
     }
     else
     {

@@ -6,11 +6,14 @@ M ?= $(PWD)
 
 AMLBT_MOD_NAME = w1u_bt
 
+CONFIG_AML_BT_PRINT_DEBUG ?= n
+
 AMLBT_CFILES := w1u_sdio_bt.c \
 				w1u_usb_bt_new.c \
 				amlbt.c \
 				common.c \
 				rc_list.c \
+				debug_dev.c \
 				amlbt_utils.c
 #AMLBT_CFILES := amlbt.c
 
@@ -20,6 +23,10 @@ $(AMLBT_MOD_NAME)-objs := $(AMLBT_CFILES:.c=.o)
 # Common
 ###############################################################################
 obj-m += $(AMLBT_MOD_NAME).o
+
+ifeq ($(CONFIG_AML_BT_PRINT_DEBUG), y)
+	EXTRA_CFLAGS += -DCONFIG_AML_BT_PRINT_DEBUG
+endif
 
 EXTRA_CFLAGS += \
 	-Wno-pointer-to-int-cast -Wno-format \

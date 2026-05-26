@@ -20,6 +20,7 @@ typedef struct
     int gpio_num;
     unsigned int irq_handle;
     struct work_struct wake_work;
+    struct workqueue_struct *wake_work_wq;
     struct input_dev *input_dev;
     struct device_link *link;
     struct workqueue_struct *resume_wq;
@@ -38,6 +39,8 @@ typedef struct
     unsigned int factory;
     unsigned int system;
     unsigned char firmware_start;
+    unsigned int notify_trig;
+    struct completion notify_comp;
 } w1u_sdio_bt_t;
 
 /*

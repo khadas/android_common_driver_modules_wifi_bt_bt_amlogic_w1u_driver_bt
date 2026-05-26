@@ -43,8 +43,8 @@
 #include "amlbt.h"
 #include "common.h"
 #include "debug_dev.h"
-#include "w2_usb_bt_new.h"
-
+#include "w1u_sdio_bt.h"
+#include "w1u_usb_bt_new.h"
 
 #define TOTAL_LEN               (2364)  //2048 + 316 bytes
 
@@ -70,10 +70,10 @@
 #define MAX_DBG_BUF              64
 #define BT_DRV_STATE_RECOVERY    BIT(3)
 
-static ws_inf p_ws_inf = NULL;
-static rs_inf p_rs_inf = NULL;
 static ww_inf p_ww_inf = NULL;
 static rw_inf p_rw_inf = NULL;
+static sdio_ww_inf p_ww_sdio_inf = NULL;
+static sdio_rw_inf p_rw_sdio_inf = NULL;
 
 typedef struct
 {
@@ -98,9 +98,13 @@ typedef struct
     struct class *class;
     struct device *device;
     debug_cmd_t _cmd;
-    w2_usb_bt_new_t *w2_dev;
+    w1u_sdio_bt_t *w1us_dev;
+    w1u_usb_bt_new_t *w1uu_dev;
     struct dentry *debug_dir;
 } debug_dev_t;
+
+extern unsigned char bt_get_recovery_status(void);
+extern void (*bt_request_recovery)(void);
 
 static debug_dev_t debug_dev = {0};
 
@@ -108,58 +112,12 @@ static char recy_dbg_buf[MAX_DBG_BUF] = {0};
 static ssize_t recy_dbg_read(struct device *dev, struct device_attribute *attr, char *buf);
 static ssize_t recy_dbg_write(struct device *dev, struct device_attribute *attr, const char *buf, size_t count);
 
-static unsigned int dbg_write_data_by_ep(gdsl_fifo_t *p_fifo, unsigned char *data, unsigned int len, unsigned int ep)
-{
-    int ret = 0;
-    unsigned long offset = (unsigned long)p_fifo->w;
-
-    BTA("%s len:%d\n", __func__, len);
-
-    len = ((len + 3) & 0xFFFFFFFC);
-    if (gdsl_fifo_remain(p_fifo) < len)
-    {
-        BTE("write data no space!!\n");
-        return -1;
-    }
-
-    if (len < (p_fifo->size - offset))
-    {
-        ret = p_ws_inf(data, (unsigned char *)((unsigned long)p_fifo->w + (unsigned long)p_fifo->base_addr), len, ep);
-        if (ret != 0)
-        {
-            BTE("%s:%d Failed : %d len %d\n", __func__, __LINE__, ret, len);
-            return -1;
-        }
-        p_fifo->w = (unsigned char *)(((unsigned long)p_fifo->w + len) % p_fifo->size);
-    }
-    else
-    {
-        ret = p_ws_inf(data, (unsigned char *)((unsigned long)p_fifo->w + (unsigned long)p_fifo->base_addr),
-            p_fifo->size - offset, ep);
-        if (ret != 0)
-        {
-            BTE("%s:%d Failed : %d len %d\n", __func__, __LINE__, ret, len);
-            return -1;
-        }
-        if ((len - (p_fifo->size - offset)) != 0)
-        {
-            ret = p_ws_inf(&data[p_fifo->size - offset], p_fifo->base_addr, (len - (p_fifo->size - offset)), ep);
-            if (ret != 0)
-            {
-                BTE("%s:%d Failed : %d len %d\n", __func__, __LINE__, ret, len);
-                return -1;
-            }
-        }
-        p_fifo->w = (unsigned char *)((len - (p_fifo->size - offset)) % p_fifo->size);
-    }
-    return len;
-}
-
 static int amlbt_debug_open(struct inode *inode, struct file *filp)
 {
     BTI("%s\n", __func__);
     filp->private_data = &debug_dev;
-    return 0;
+
+    return nonseekable_open(inode, filp);
 }
 
 
@@ -211,147 +169,6 @@ int amlbt_debug_filter_event(unsigned char *evt_buf)
     return 0;
 }
 
-void amlbt_debug_send_cmd(debug_dev_t *d_bt)
-{
-    gdsl_fifo_t read_fifo = {0};
-    unsigned int reg = 0;
-    unsigned int type_size = 0;
-    unsigned int evt_size = 0;
-    unsigned char read_reg[8] = {0};
-    unsigned int read_len = 0;
-    static unsigned char type_buff[DBG_RX_TYPE_LEN] = {0};
-    static unsigned char fw_read_buff[DBG_EVT_LEN] = {0};
-    static unsigned char sram_buf[TOTAL_LEN];
-    unsigned int wait_cnt = 0;
-    unsigned int val = 0;
-    gdsl_fifo_t t_fifo;
-    gdsl_fifo_t ro_fw_evt_fifo;
-    gdsl_fifo_t ro_fw_type_fifo;
-
-    if (FAMILY_TYPE_IS_W2(amlbt_if_type))
-    {
-        if (d_bt->w2_dev->usb_irq_task_quit)
-        {
-            BTE("bt close \n");
-            return ;
-        }
-        mutex_lock(&d_bt->w2_dev->bt_debug_mutex);
-        t_fifo = *d_bt->w2_dev->tx_cmd_fifo;
-        ro_fw_evt_fifo = *d_bt->w2_dev->fw_evt_fifo;
-        ro_fw_type_fifo = *d_bt->w2_dev->fw_type_fifo;
-        //send cmd
-        if (d_bt->w2_dev->tx_cmd_fifo == NULL)
-        {
-            BTE("%s: tx_cmd_fifo NULL!!!!\n", __func__);
-            mutex_unlock(&d_bt->w2_dev->bt_debug_mutex);
-            return ;
-        }
-        d_bt->_cmd.hci_len = ((d_bt->_cmd.hci_len + 3) & 0xFFFFFFFC);//Keep 4 bytes aligned
-        if (d_bt->_cmd.hci_len > 8)
-        {
-            d_bt->_cmd.hci_len = 8;
-        }
-
-        memset(sram_buf, 0, sizeof(sram_buf));
-        p_rw_inf(DBG_CMD_R, USB_EP2, &val);
-        t_fifo.r = (unsigned char *)(unsigned long)val;
-
-        dbg_write_data_by_ep(&t_fifo, d_bt->_cmd.hci_cmd, d_bt->_cmd.hci_len, USB_EP2);
-
-        p_ww_inf(DBG_CMD_W, (unsigned long)t_fifo.w & 0xfff, USB_EP2);
-        *d_bt->w2_dev->tx_cmd_fifo = t_fifo;
-        BTP("len %#x:w %#lx, r %#lx\n", d_bt->_cmd.hci_len, (unsigned long)d_bt->w2_dev->tx_cmd_fifo->w, (unsigned long)d_bt->w2_dev->tx_cmd_fifo->r);
-
-        //get data
-        p_rs_inf(sram_buf, (unsigned char *)(unsigned long)DBG_USB_EVENT_Q_ADDR, TOTAL_LEN, USB_EP2);
-        d_bt->w2_dev->fw_type_fifo->w = (unsigned char *)(unsigned long)((sram_buf[35]<<24)|(sram_buf[34]<<16)|(sram_buf[33]<<8)|sram_buf[32]);
-        d_bt->w2_dev->fw_evt_fifo->w = (unsigned char *)(unsigned long)((sram_buf[39]<<24)|(sram_buf[38]<<16)|(sram_buf[37]<<8)|sram_buf[36]);
-
-        while (wait_cnt < 20)
-        {
-            if (d_bt->w2_dev->fw_type_fifo->w != d_bt->w2_dev->fw_type_fifo->r
-                                            && d_bt->w2_dev->fw_evt_fifo->w != d_bt->w2_dev->fw_evt_fifo->r)
-            {
-                //get type
-                memset(type_buff, 0, sizeof(type_buff));
-                read_fifo.base_addr = &sram_buf[DBG_RX_TYPE_ADDR - DBG_USB_EVENT_Q_ADDR];
-                read_fifo.r = d_bt->w2_dev->fw_type_fifo->r;
-                read_fifo.w = d_bt->w2_dev->fw_type_fifo->w;
-                read_fifo.size = DBG_RX_TYPE_LEN;
-
-                type_size = gdsl_fifo_get_data(&read_fifo, type_buff, sizeof(type_buff));
-                if (type_buff[0] != HCI_ACLDATA_PKT && type_buff[0] != HCI_EVENT_PKT)
-                {
-                    BTE("%s:%d type error!\n", __func__, __LINE__);
-                    BTE("fw_type_fifo->w:%#x fw_type_fifo->r:%#x", d_bt->w2_dev->fw_type_fifo->w, d_bt->w2_dev->fw_type_fifo->r);
-                    BTE("fw_evt_fifo->w:%#x fw_evt_fifo->r:%#x", d_bt->w2_dev->fw_evt_fifo->w, d_bt->w2_dev->fw_evt_fifo->r);
-                    mutex_unlock(&d_bt->w2_dev->bt_debug_mutex);
-                    return ;
-                }
-
-                d_bt->w2_dev->fw_type_fifo->r = read_fifo.r;
-                reg = (((unsigned int)(unsigned long)read_fifo.r) & 0xff);
-                read_reg[0] = (reg & 0xff);
-                read_reg[1] = ((reg >> 8) & 0xff);
-                read_reg[2] = ((reg >> 16) & 0xff);
-                read_reg[3] = ((reg >> 24) & 0xff);
-
-                //get event
-                read_fifo.base_addr = &sram_buf[DBG_EVT_ADDR - DBG_USB_EVENT_Q_ADDR];
-                read_fifo.r = d_bt->w2_dev->fw_evt_fifo->r;
-                read_fifo.w = d_bt->w2_dev->fw_evt_fifo->w;
-                read_fifo.size = DBG_EVT_LEN;
-                evt_size = gdsl_fifo_get_data(&read_fifo, fw_read_buff, sizeof(fw_read_buff));
-                BTP("read buff %#x,%#x,%#x,%#x,%#x,%#x,%#x,%#x", fw_read_buff[0],fw_read_buff[1],fw_read_buff[2],
-                                                     fw_read_buff[3],fw_read_buff[4],fw_read_buff[5],fw_read_buff[6],fw_read_buff[7]);
-                BTP("evt fifo:w %#lx, r %#lx\n", (unsigned long)d_bt->w2_dev->fw_evt_fifo->w, (unsigned long)d_bt->w2_dev->fw_evt_fifo->r);
-                if (evt_size)
-                {
-                    d_bt->w2_dev->fw_evt_fifo->r = read_fifo.r;
-                    memcpy(d_bt->_cmd.hci_evt, fw_read_buff, 4);
-                    read_len = fw_read_buff[2];
-                    read_len -= 1;
-                    read_len = ((read_len + 3) & 0xFFFFFFFC);
-                    if (read_len != 0)
-                    {
-                        memcpy(&d_bt->_cmd.hci_evt[4], &fw_read_buff[4], 4);
-                    }
-                    if (d_bt->_cmd.hci_evt[4] == d_bt->_cmd.hci_cmd[0] &&
-                                            d_bt->_cmd.hci_evt[5] == d_bt->_cmd.hci_cmd[1])
-                    {
-                        reg = (((unsigned int)(unsigned long)d_bt->w2_dev->fw_evt_fifo->r) & 0x1fff);
-                        read_reg[4] = (reg & 0xff);
-                        read_reg[5] = ((reg >> 8) & 0xff);
-                        read_reg[6] = ((reg >> 16) & 0xff);
-                        read_reg[7] = ((reg >> 24) & 0xff);
-                        p_ws_inf(&read_reg[0], (unsigned char *)(unsigned long)(DBG_RX_TYPE_R), sizeof(read_reg), USB_EP2);
-                        BTI("receive event succeed \n");
-                        mutex_unlock(&d_bt->w2_dev->bt_debug_mutex);
-                        return ;
-                    }
-                    else
-                    {
-                        BTE("event not match \n");
-                        *d_bt->w2_dev->fw_evt_fifo = ro_fw_evt_fifo;
-                        *d_bt->w2_dev->fw_type_fifo = ro_fw_type_fifo;
-                    }
-                }
-            }
-
-            usleep_range(30000, 30000);
-            p_rs_inf(sram_buf, (unsigned char *)(unsigned long)DBG_USB_EVENT_Q_ADDR, TOTAL_LEN, USB_EP2);
-            d_bt->w2_dev->fw_type_fifo->w = (unsigned char *)(unsigned long)((sram_buf[35]<<24)|(sram_buf[34]<<16)|(sram_buf[33]<<8)|sram_buf[32]);
-            d_bt->w2_dev->fw_evt_fifo->w = (unsigned char *)(unsigned long)((sram_buf[39]<<24)|(sram_buf[38]<<16)|(sram_buf[37]<<8)|sram_buf[36]);
-            wait_cnt++;
-        }
-        mutex_unlock(&d_bt->w2_dev->bt_debug_mutex);
-        BTE("timeout no data\n");
-        BTE("evt: w:%#lx, r:%#lx\n", (unsigned long)d_bt->w2_dev->fw_evt_fifo->w, (unsigned long)d_bt->w2_dev->fw_evt_fifo->r);
-        BTE("type: w:%#lx, r:%#lx\n", (unsigned long)d_bt->w2_dev->fw_evt_fifo->w, (unsigned long)d_bt->w2_dev->fw_evt_fifo->r);
-    }
-
-}
-
 void amlbt_debug_get_cmd(unsigned int w, unsigned int r, unsigned char *data)
 {
     unsigned char buf[12] = {0};
@@ -367,7 +184,7 @@ void amlbt_debug_get_cmd(unsigned int w, unsigned int r, unsigned char *data)
     buf[7] = ((r >> 24) & 0xff);
 
     memcpy(&buf[8], data, len-8);
-    memcpy(&debug_dev._cmd.dbg_cmd_inf[debug_dev._cmd.cmd_index*cmd_len], buf, len);
+    memcpy(&debug_dev._cmd.dbg_cmd_inf[debug_dev._cmd.cmd_index*CMD_LEN], buf, len);
 
     debug_dev._cmd.cmd_index++;
     if (debug_dev._cmd.cmd_index % 20 == 0)
@@ -391,7 +208,7 @@ void amlbt_debug_get_event(unsigned int w, unsigned int r, unsigned char *data)
     buf[7] = ((r >> 24) & 0xff);
 
     memcpy(&buf[8], data, len/2);
-    memcpy(&debug_dev._cmd.dbg_evt_inf[debug_dev._cmd.evt_index*evt_len], buf, len);
+    memcpy(&debug_dev._cmd.dbg_evt_inf[debug_dev._cmd.evt_index*EVT_LEN], buf, len);
 
     debug_dev._cmd.evt_index++;
 
@@ -409,7 +226,7 @@ void amlbt_show_debug(void)
     unsigned int opcode = 0;
     unsigned int playload = 0;
     unsigned char *p = debug_dev._cmd.dbg_cmd_inf;
-    unsigned int line = sizeof(debug_dev._cmd.dbg_cmd_inf)/cmd_len;
+    unsigned int line = sizeof(debug_dev._cmd.dbg_cmd_inf)/CMD_LEN;
 
     printk(KERN_CONT "cmd debug:[\n");
     for (; i <= line; i++)
@@ -425,7 +242,7 @@ void amlbt_show_debug(void)
         {
             printk(KERN_CONT "W:%#x R:%#x op:%#x \n", w, r, opcode);
         }
-        p += cmd_len;
+        p += CMD_LEN;
     }
     printk(KERN_CONT "]\n");
     BTI("cmd_index %d \n", (debug_dev._cmd.cmd_index-1));
@@ -445,7 +262,7 @@ void amlbt_show_debug(void)
         {
             printk(KERN_CONT "W:%#x R:%#x evt:%#x \n", w, r, playload);
         }
-        p += evt_len;
+        p += EVT_LEN;
     }
     printk(KERN_CONT "]\n");
     BTI("evt_index %d \n", (debug_dev._cmd.evt_index-1));
@@ -507,7 +324,7 @@ static long amlbt_debug_ioctl(struct file* filp, unsigned int cmd, unsigned long
             }
             BTI("IOCTL_SET_HCI_CMD\n");
 
-            amlbt_debug_send_cmd(d_bt);
+
             if (copy_to_user((void __user *)arg, &d_bt->_cmd, sizeof(d_bt->_cmd)) != 0)
             {
                 BTI("IOCTL_SET_BT_REG copy error\n");
@@ -530,12 +347,9 @@ static long amlbt_debug_ioctl(struct file* filp, unsigned int cmd, unsigned long
         {
             BTI("IOCTL_GET_BT_VERSION\n");
 
-            if (FAMILY_TYPE_IS_W2(amlbt_if_type))
-            {
-                memcpy(d_bt->_cmd.ver_inf, AML_W2U_VERSION, strlen(AML_W2U_VERSION));
-                memcpy(d_bt->_cmd.manf_inf, d_bt->w2_dev->rc_manfdata, d_bt->w2_dev->manfdata_len);
-                d_bt->_cmd.manf_len = d_bt->w2_dev->manfdata_len;
-            }
+            memcpy(d_bt->_cmd.ver_inf, AML_W1US_VERSION, strlen(AML_W1US_VERSION));
+            //memcpy(d_bt->_cmd.manf_inf, d_bt->w1uu_dev->rc_manfdata, d_bt->w1uu_dev->manfdata_len);
+            //d_bt->_cmd.manf_len = d_bt->w1uu_dev->manfdata_len;
 
             //amlbt_show_debug();
             if (copy_to_user((void __user *)arg, &d_bt->_cmd, sizeof(d_bt->_cmd)) != 0)
@@ -543,6 +357,31 @@ static long amlbt_debug_ioctl(struct file* filp, unsigned int cmd, unsigned long
                 BTI("IOCTL_GET_BT_VERSION copy error\n");
                 return -EFAULT;
             }
+        }
+        break;
+        case IOCTL_SET_BT_RECOVERY:
+        {
+            BTI("bt_get_recovery_status %#x\n", bt_get_recovery_status());
+            if (bt_request_recovery != NULL)
+            {
+                bt_request_recovery();
+                BTI("%s bt_request_recovery successfully \n", __func__);
+            }
+            else
+            {
+                BTE("%s bt_request_recovery is NULL \n", __func__);
+            }
+        }
+        break;
+        case IOCTL_SET_BT_UART_RESET:
+        {
+            BTI("IOCTL_SET_BT_UART_RESET\n");
+            reg_value = p_rw_sdio_inf(0xf0003c);
+            BTI("0xf0003c %#x", reg_value);
+            reg_value &= 0x3fffffff;
+            reg_value |= (0x1 << 30);
+            p_ww_sdio_inf(0xf0003c, reg_value);
+            BTI("0xf0003c %#x", p_rw_sdio_inf(0xf0003c));
         }
         break;
     }
@@ -575,8 +414,8 @@ static ssize_t recy_dbg_write(struct device *dev, struct device_attribute *attr,
     if (strncmp(buf, "over", 4) == 0 || strncmp(buf, "over\n", 5) == 0)
     {
         BTI("%s bt recovery!\n", __func__);
-        debug_dev.w2_dev->dr_state = BT_DRV_STATE_RECOVERY;
-        debug_dev.w2_dev->recovery_value = BT_DRV_STATE_RECOVERY;
+        //debug_dev.w1uu_dev->dr_state = BT_DRV_STATE_RECOVERY;
+        //debug_dev.w1uu_dev->recovery_value = BT_DRV_STATE_RECOVERY;
     }
 
     return count;
@@ -586,7 +425,7 @@ static int amlbt_recy_dbg_init(void)
 {
     int res = 0;
 
-    res = device_create_file(debug_dev.w2_dev->dev_device, &recy_attr_dbg);
+    res = device_create_file(debug_dev.device, &recy_attr_dbg);
     if (res)
     {
         BTE("%s:Failed to create device attribute\n", __func__);
@@ -756,7 +595,11 @@ static int amlbt_destroy_debug_device(debug_dev_t *d_bt)
     return 0;
 }
 
-int amlbt_debug_dev_init(ws_inf p_ws_func, rs_inf p_rs_func, ww_inf p_ww_func, rw_inf p_rw_func, void *bt_dev)
+int amlbt_debug_dev_init( ww_inf p_ww_func, \
+                            rw_inf p_rw_func, \
+                                sdio_ww_inf p_ww_sdio_func, \
+                                    sdio_rw_inf p_rw_sdio_func, \
+                                        void *bt_dev)
 {
     int res = 0;
 
@@ -767,22 +610,25 @@ int amlbt_debug_dev_init(ws_inf p_ws_func, rs_inf p_rs_func, ww_inf p_ww_func, r
     }
     else
     {
-        p_ws_inf = p_ws_func;
-        p_rs_inf = p_rs_func;
         p_ww_inf = p_ww_func;
         p_rw_inf = p_rw_func;
-
-        if (FAMILY_TYPE_IS_W2(amlbt_if_type))
+        p_ww_sdio_inf = p_ww_sdio_func;
+        p_rw_sdio_inf = p_rw_sdio_func;
+        if (bt_dev != NULL)
         {
-            if (bt_dev != NULL)
+            if (INTF_TYPE_IS_SDIO(amlbt_if_type))
             {
-                debug_dev.w2_dev = (w2_usb_bt_new_t *)bt_dev;
+                debug_dev.w1us_dev = (w1u_sdio_bt_t *)bt_dev;
             }
-            else
+            else if (INTF_TYPE_IS_USB(amlbt_if_type))
             {
-                BTE("%s: bt_dev is NULL\n", __func__);
-                res = -ENOMEM;
+                debug_dev.w1uu_dev = (w1u_usb_bt_new_t *)bt_dev;
             }
+        }
+        else
+        {
+            BTE("%s: bt_dev is NULL\n", __func__);
+            return -ENOMEM;
         }
     }
     res = amlbt_debug_level_init();
@@ -800,8 +646,9 @@ int amlbt_debug_dev_init(ws_inf p_ws_func, rs_inf p_rs_func, ww_inf p_ww_func, r
 
 void amlbt_debug_dev_deinit(void)
 {
-    device_remove_file(debug_dev.w2_dev->dev_device, &recy_attr_dbg);
-    debug_dev.w2_dev = NULL;
+    device_remove_file(debug_dev.device, &recy_attr_dbg);
+    debug_dev.w1us_dev = NULL;
+    debug_dev.w1uu_dev = NULL;
     amlbt_debug_level_deinit();
     amlbt_destroy_debug_device(&debug_dev);
 }
